@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>دليل الطريق</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#075e66">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+:root{--bg:#fff;--ink:#12282b;--soft:#5a7073;--line:#dfe7e7;--field:#f0f4f4;--main:#075e66;--hot:#d8412f;--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px)}
+:root.night{--bg:#10272b;--ink:#eef6f5;--soft:#a3bab9;--line:#27444a;--field:#1b373c;--main:#0b7a84}
+*{box-sizing:border-box;min-width:0}html,body{height:100%;margin:0;overflow:hidden}
+body{font:16px/1.5 system-ui,"Segoe UI",Tahoma,sans-serif;color:var(--ink);background:var(--bg)}
+button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;min-height:48px}
+[hidden]{display:none!important}:focus-visible{outline:3px solid #ff8a70;outline-offset:2px}
+#map{position:fixed;inset:0}
+.box{position:fixed;background:var(--bg);border-radius:16px;box-shadow:0 2px 14px #0003;z-index:3}
+#find{top:calc(12px + var(--t));right:12px;left:12px;max-width:440px;overflow:hidden;display:flex;flex-direction:column;max-height:70%}
+#find form{display:flex;align-items:center}
+#q{flex:1;height:54px;border:0;background:none;padding:0 18px;font-size:17px;outline:0}#q::placeholder{color:var(--soft)}
+#clr{width:52px;font-size:24px}
+#res{overflow:auto;border-top:1px solid var(--line)}
+#res button{display:block;width:100%;text-align:start;padding:9px 18px;border-bottom:1px solid var(--line)}
+#res b,#res small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#res small,.dim{color:var(--soft);font-size:14px}
+#res p{margin:14px 18px;color:var(--soft)}
+#side{position:fixed;left:12px;bottom:calc(var(--sheet,24px) + 14px + var(--b));display:grid;gap:10px;z-index:2}
+#side button{width:52px;height:52px;border-radius:50%;background:var(--bg);box-shadow:0 2px 10px #0004;display:grid;place-items:center}
+#side [aria-pressed=true]{color:#fff;background:var(--main)}
+svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#sheet{bottom:0;right:0;left:0;max-width:464px;border-radius:18px 18px 0 0;padding:16px 18px calc(16px + var(--b));max-height:62%;overflow:auto}
+h2{margin:0 0 2px;font-size:20px;line-height:1.35;padding-inline-end:44px}
+#sheet p{margin:0 0 10px}
+.x{position:absolute;left:8px;top:8px;width:48px;font-size:26px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.go{flex:1 1 130px;background:var(--main);color:#fff;border-radius:12px;font-weight:700;padding:0 16px}
+.alt{flex:1 1 90px;background:var(--field);border-radius:12px;padding:0 12px;text-align:center;color:inherit;text-decoration:none;min-height:48px;display:grid;place-items:center}
+.rt{display:flex;justify-content:space-between;width:100%;padding:10px 14px;border-radius:12px;border:2px solid var(--line);margin-top:8px;text-align:start}
+.rt[aria-pressed=true]{border-color:var(--main);background:var(--field)}.rt b{font-size:19px}
+#turn{top:calc(10px + var(--t));right:10px;left:10px;max-width:464px;background:var(--main);color:#fff;padding:14px 18px;display:flex;gap:16px;align-items:center}
+#turn svg{width:58px;height:58px;flex:none;stroke-width:2.3}
+#turn b{display:block;font-size:32px;line-height:1.1}#turn span{font-size:19px;line-height:1.35;display:block}
+#lanes{display:flex;gap:4px;margin-top:8px}#lanes i{padding:3px 5px;border-radius:7px;background:#0003;opacity:.5}#lanes .ok{opacity:1;background:#fff;color:#075e66}#turn #lanes svg{width:26px;height:26px;display:block}
+#bar{bottom:0;right:0;left:0;max-width:464px;border-radius:18px 18px 0 0;padding:12px 18px calc(12px + var(--b));display:flex;align-items:center;gap:14px}
+#bar div{flex:1}#bar b{font-size:24px;display:block;line-height:1.25}
+#end{background:var(--hot);color:#fff;border-radius:12px;padding:0 20px;font-weight:700}
+#spd{position:fixed;right:12px;bottom:calc(var(--sheet) + 50px + var(--b));z-index:2;background:var(--bg);width:66px;height:66px;border-radius:50%;box-shadow:0 2px 10px #0004;text-align:center;padding-top:9px;line-height:1.05}
+#spd b{font-size:24px;display:block}#spd small{font-size:13px}
+#toast{left:50%;transform:translateX(-50%);bottom:calc(var(--sheet,24px) + 90px);padding:11px 18px;width:max-content;max-width:calc(100% - 40px);background:#12282b;color:#fff;z-index:9}
+.me{width:46px;height:46px}.me svg{width:46px;height:46px;stroke:#fff;fill:#1769ff;filter:drop-shadow(0 2px 3px #0006)}
+.me.big svg{width:66px;height:66px;margin:-10px}
+.night .maplibregl-ctrl-attrib{background:#10272b;color:#a3bab9}.night .maplibregl-ctrl-attrib a{color:inherit}.night .maplibregl-ctrl-attrib-button{background-color:#a3bab9}
+.maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right{bottom:var(--sheet,0px)!important}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="find" class="box"><form id="f" role="search"><input id="q" type="search" enterkeyhint="search" placeholder="إلى أين؟" aria-label="ابحث عن وجهتك" autocomplete="off"><button type="button" id="clr" aria-label="مسح" hidden>×</button></form><div id="res" hidden></div></div>
+<div id="turn" class="box" hidden aria-live="polite"><svg viewBox="0 0 24 24"><path id="arrow"/></svg><div><b id="td"></b><span id="tt"></span><div id="lanes" dir="ltr" hidden></div></div></div>
+<div id="side">
+ <button id="mute" aria-label="صوت التوجيه" aria-pressed="true" hidden><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path id="wave" d="M16.5 8.5a5 5 0 010 7M19 6a9 9 0 010 12"/></svg></button>
+ <button id="d3" aria-label="عرض ثلاثي الأبعاد" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
+ <button id="loc" aria-label="موقعي"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+</div>
+<div id="spd" hidden><b>0</b><small>كم/س</small></div>
+<section id="sheet" class="box" hidden></section>
+<div id="bar" class="box" hidden><div><b id="eta"></b><span id="left" class="dim"></span></div><button id="end">إنهاء</button></div>
+<div id="toast" class="box" role="status" hidden></div>
+<script src="maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
