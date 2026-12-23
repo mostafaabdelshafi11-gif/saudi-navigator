@@ -32,12 +32,13 @@ maplibregl.setRTLTextPlugin(new URL('rtl.js', location.href).href, true);
 const last = store.get('view', { c: [46.68, 24.71], z: 10 });
 const isNight = () => { const h = new Date().getHours(); return h >= 18 || h < 6; };
 let night = isNight(); document.documentElement.classList.toggle('night', night);
-const map = new maplibregl.Map({ container: 'map', style: STYLE, center: last.c, zoom: last.z, maxPitch: 80, attributionControl: false, pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 100 });
+const map = new maplibregl.Map({ container: 'map', style: STYLE, center: last.c, zoom: last.z, maxPitch: 80, attributionControl: false, pixelRatio: Math.min(devicePixelRatio, 2), fadeDuration: 100, maxTileCacheSize: 40 });
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'المسارات: OSRM، الأماكن: Overture Maps، البحث: Photon' }), 'bottom-right');
 window.map = map;
 setTimeout(() => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 6000);
 let mapErr = false;
 map.on('error', e => { if (!mapErr && !map.isStyleLoaded()) { mapErr = true; toast('تعذّر تحميل الخريطة. تأكد من الإنترنت.'); } });
+map.on('webglcontextrestored', () => map.setStyle(STYLE, { diff: false })); // آيفون قد يوقف الرسم ثم يعيده
 map.on('moveend', () => { if (!nav) store.set('view', { c: map.getCenter().toArray(), z: map.getZoom() }); });
 const line = coords => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } });
 const fc = features => ({ type: 'FeatureCollection', features });
@@ -176,7 +177,7 @@ function locate() {
     if (me) return ok(me);
     if (!window.isSecureContext || !navigator.geolocation) return no(new Error('الموقع يحتاج فتح التطبيق من رابط https.'));
     onFirst.push({ ok, no });
-    if (watch == null) watch = navigator.geolocation.watchPosition(p => fix({ p: [p.coords.longitude, p.coords.latitude], acc: p.coords.accuracy, v: p.coords.speed, h: p.coords.heading }), e => {
+    if (watch == null) watch = navigator.geolocation.watchPosition(p => fix({ ts: p.timestamp, p: [p.coords.longitude, p.coords.latitude], acc: p.coords.accuracy, v: p.coords.speed, h: p.coords.heading }), e => {
       const m = e.code === 1 ? 'اسمح للتطبيق باستخدام موقعك من إعدادات المتصفح.' : 'لم نستطع تحديد موقعك. تأكد من تشغيل الـGPS.';
       if (e.code === 1) { navigator.geolocation.clearWatch(watch); watch = null; }
       if (onFirst.length) onFirst.splice(0).forEach(f => f.no(new Error(m))); else if (e.code === 1 || Date.now() - (lastFix?.at || 0) > 12000) toast(m);
@@ -191,8 +192,15 @@ function moveMe(p, h) { // حركة ناعمة بين قراءات الـGPS
   if (!meMark.getLngLat()) meMark.setLngLat(p).addTo(map); f(t0);
 }
 let lastFix = null;
+let odd = 0;
 function fix(g) {
   const now = Date.now();
+  // آيفون يرسل أحياناً قراءة قديمة محفوظة: نتجاهلها حتى لا يرجع السهم لمكان سابق
+  g.age = Math.max(0, Math.min(3, (now - (g.ts || now)) / 1000));
+  if (lastFix && ((g.ts && now - g.ts > 6000) || (g.ts && lastFix.ts && g.ts <= lastFix.ts))) return;
+  // قفزة مستحيلة (أسرع من 250 كم/س): لا نصدقها إلا إذا تكررت
+  if (lastFix && now - lastFix.at < 15000 && dist(lastFix.p, g.p) > 70 * (now - lastFix.at) / 1000 + 40 + Math.min(g.acc, 60) && ++odd < 4) return;
+  odd = 0; if (g.v != null && g.v < 0) g.v = null;
   if (g.v == null && lastFix) { const s = (now - lastFix.at) / 1000; g.v = s > .5 && s < 10 && g.acc < 30 ? dist(lastFix.p, g.p) / s : null; }
   if (g.h == null || Number.isNaN(g.h)) g.h = lastFix && dist(lastFix.p, g.p) > 4 ? bearing(lastFix.p, g.p) : lastFix?.h ?? null;
   g.at = now; lastFix = g; me = g;
@@ -363,14 +371,14 @@ const spoken = m => m >= 950 ? (Math.round(m / 100) / 10) + ' كيلومتر' : 
 async function awake() { try { if (nav && !document.hidden) lock = await navigator.wakeLock?.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', awake);
 function begin(sim) {
-  const r = routes[pick]; nav = { r, s: 0, off: 0, said: {}, prof: new Map(), h: 0, sim, t: 0, v: 0, at: performance.now() }; hits = null; follow = true; req++; drawRoutes(); drawPlaces(); navLayers(); startMotion();
+  const r = routes[pick]; nav = { r, s: 0, off: 0, said: {}, prof: new Map(), h: 0, vel: 0, lag: 0, sim, t: 0, v: 0, at: performance.now() }; hits = null; follow = true; req++; drawRoutes(); drawPlaces(); navLayers(); startMotion();
   meMark.setPitchAlignment('viewport'); meEl.classList.add('big'); $('sheet').hidden = $('find').hidden = true; for (const i of ['turn', 'bar', 'spd', 'mute']) $(i).hidden = false; $('d3').setAttribute('aria-pressed', street);
   layout(); awake(); speak(sim ? 'معاينة الطريق' : say(r.steps[0]));
   if (sim) { nav.timer = setInterval(() => { const n = nav; n.t = Math.min(n.r.len, n.t + 16); const q = along(n.r, n.t); navFix({ p: q.p, acc: 5, v: 16, h: q.h }); }, 1000); navFix({ p: r.pts[0], acc: 5, v: 0, h: null }); }
   else navFix(me);
 }
 function stop(msg) {
-  if (!nav) return; clearInterval(nav.timer); const sim = nav.sim; meMark.setPitchAlignment('map'); meEl.classList.remove('big'); nav = null; cancelAnimationFrame(raf); sKey = ''; document.body.classList.remove('tun'); $('road').hidden = true; meMark.setOffset([0, 0]); map.jumpTo({ elevation: 0 }); navLayers(); drawPlaces(); lock?.release?.().catch(() => {}); lock = null; follow = false;
+  if (!nav) return; if (!nav.sim) store.set('trip', null); clearInterval(nav.timer); const sim = nav.sim; meMark.setPitchAlignment('map'); meEl.classList.remove('big'); nav = null; cancelAnimationFrame(raf); sKey = ''; document.body.classList.remove('tun'); $('road').hidden = true; meMark.setOffset([0, 0]); map.jumpTo({ elevation: 0 }); navLayers(); drawPlaces(); lock?.release?.().catch(() => {}); lock = null; follow = false;
   for (const i of ['turn', 'bar', 'spd', 'mute']) $(i).hidden = true; $('find').hidden = false;
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 700 }); $('d3').setAttribute('aria-pressed', false);
   if (sim) { if (me) moveMe(me.p, me.h); else meMark.remove(); routeSheet(); fit(); } else closeSheet();
@@ -384,13 +392,15 @@ function along(r, s) {
   const a = r.pts[lo - 1], b = r.pts[lo], k = Math.max(0, Math.min(1, (s - r.cum[lo - 1]) / (r.cum[lo] - r.cum[lo - 1] || 1)));
   return { p: [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], h: bearing(a, b) };
 }
-function snap(r, p, near) { // أقرب نقطة على المسار، قرب آخر تقدّم أولاً
+const apart = (a, b) => Math.abs((a - b + 540) % 360 - 180);
+function snap(r, p, near, h) { // أقرب نقطة على المسار، قرب آخر تقدّم أولاً
   const cx = Math.cos(p[1] * R) * M, scan = (lo, hi) => {
     let best = { d: Infinity, s: 0 };
     for (let i = 1; i < r.pts.length; i++) {
       if (r.cum[i] < lo || r.cum[i - 1] > hi) continue;
       const ax = (r.pts[i - 1][0] - p[0]) * cx, ay = (r.pts[i - 1][1] - p[1]) * M, dx = (r.pts[i][0] - p[0]) * cx - ax, dy = (r.pts[i][1] - p[1]) * M - ay;
       const k = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(ax + k * dx, ay + k * dy);
+      if (h != null && d < 60 && apart(h, bearing(r.pts[i - 1], r.pts[i])) > 100) continue; // عكس اتجاه سيرك
       if (d < best.d) best = { d, s: r.cum[i - 1] + k * (r.cum[i] - r.cum[i - 1]) };
     } return best;
   };
@@ -407,13 +417,16 @@ function startMotion() {
     if (nav !== n) return; raf = requestAnimationFrame(step);
     const raw = t - t0, dt = Math.min(.1, raw / 1000); t0 = t; if (raw > 1000 || raw <= 0) return; // عودة من الخلفية
     // إذا الجهاز بطيء نخفض دقة الرسم بدل التهنيج
-    slow += raw; if (++count === 90) { if (slow / count > 30 && level < 2) map.setPixelRatio([1.4, 1][level++]); slow = count = 0; }
+    slow += raw; if (++count === 90) { if (slow / count > 45 && level < 2) map.setPixelRatio([1.4, 1][level++]); slow = count = 0; }
     let p, h;
-    if (n.free) { const f = n.free; p = f.p; h = f.h ?? w?.h ?? 0; n.pos = null; }
+    if (n.free) { const f = n.free, go = Math.min(3, (t - n.at) / 1000 + n.lag) * n.v; h = f.h ?? w?.h ?? 0; p = [f.p[0] + Math.sin(h * R) * go / (M * Math.cos(f.p[1] * R)), f.p[1] + Math.cos(h * R) * go / M]; n.pos = null; }
     else {
-      const goal = Math.min(n.r.len, n.s + n.v * Math.min(2.5, (t - n.at) / 1000));
-      if (n.pos == null || Math.abs(goal - n.pos) > 120) n.pos = goal;
-      else n.pos = Math.max(n.pos - .2 * dt, Math.min(n.r.len, n.pos + n.v * dt + (goal - n.pos - n.v * dt) * (1 - Math.exp(-dt * 2.2))));
+      // سرعة السهم قريبة دائماً من سرعتك: الفرق يُصحح بزيادة أو نقص بسيط، بدون توقف ولا قفز
+      const el = (t - n.at) / 1000, goal = Math.min(n.r.len, n.s + n.v * (n.lag + Math.min(6, el)));
+      if (n.pos == null || Math.abs(goal - n.pos) > 200) { n.pos = goal; n.vel = n.v; }
+      const gap = goal - n.pos, want = Math.max(0, (el > 8 ? 0 : n.v) + Math.max(-.3 * n.v - .3, Math.min(.35 * n.v + 1.5, gap * .45)));
+      n.vel += Math.max(-7 * dt, Math.min(5 * dt, want - n.vel)); if (!n.v && Math.abs(gap) < 3) n.vel = Math.max(0, n.vel - 8 * dt);
+      n.pos = Math.min(n.r.len, n.pos + n.vel * dt);
       p = along(n.r, n.pos).p; const a = along(n.r, Math.max(0, n.pos - 5)).p, b = along(n.r, Math.min(n.r.len, n.pos + 5 + n.v * .7)).p; h = dist(a, b) > 1 ? bearing(a, b) : along(n.r, n.pos).h;
     }
     const here = n.free ? null : n.prof.get(Math.round(n.pos / STEP)), tun = here?.kind === 'tunnel';
@@ -446,11 +459,17 @@ setInterval(() => { // داخل النفق يضيع الـGPS: نكمل بآخر
 }, 1000);
 function navFix(g) {
   const n = nav, r = n.r; if (n.tun && g.acc > 35) return; if (g.acc > 120) return toast('إشارة الـGPS ضعيفة');
-  const q = snap(r, g.p, n.s), lim = Math.max(45, Math.min(g.acc * 1.5, 90));
-  $('spd').firstChild.textContent = Math.round((g.v || 0) * 3.6);
-  n.v = g.v > .8 ? g.v : 0; n.at = performance.now();
-  if (q.d > lim) { n.free = { p: g.p, h: g.h }; if (++n.off >= 3) reroute(g); return; }
-  n.off = 0; n.s = q.s; n.free = null;
+  const v = g.v ?? n.v, hd = v > 4 ? g.h : null, q = snap(r, g.p, n.s, hd), lim = Math.max(45, Math.min(g.acc * 1.5, 90));
+  $('spd').firstChild.textContent = Math.round(v * 3.6);
+  n.v = v < .8 ? 0 : n.v ? n.v + (v - n.v) * .6 : v;
+  if (q.d > lim) { // قراءة واحدة بعيدة لا تكفي: نكمل على المسار حتى تتأكد
+    if (++n.off < 2 && n.pos != null) return;
+    n.at = performance.now(); n.lag = g.age || 0; n.free = { p: g.p, h: g.h }; if (n.off >= 3) reroute(g); return;
+  }
+  // رجوع كبير على المسار يحتاج ثلاث قراءات متتالية
+  if (q.s < n.s - 40 && (n.rev = (n.rev || 0) + 1) < 3) return; n.rev = 0;
+  n.at = performance.now(); n.lag = g.age || 0; n.off = 0; n.s = q.s; n.free = null; if (n.seen !== r) { n.seen = r; n.first = q.s; } if (q.s > (n.first || 0) + 150) n.tries = 0;
+  if (!n.sim && Date.now() - (n.kept || 0) > 4000) { n.kept = Date.now(); store.set('trip', { dest, at: n.kept }); }
   const left = r.len - q.s;
   const k = r.steps.findIndex((s, i) => i && s.at > q.s + 3 && real(s)), s = r.steps[k < 0 ? r.steps.length - 1 : k], d = Math.max(0, s.at - q.s);
   $('td').textContent = km(d); $('tt').textContent = say(s); $('arrow').setAttribute('d', ARROW(s)); lanes(d < 1200 ? s.lanes : []);
@@ -464,16 +483,23 @@ function navFix(g) {
     if (x.d && x.d < Math.max(120, (g.v || 0) * 12) && !n.said['x' + x.kind + Math.round(x.id / 12)]) { for (const e of [-1, 0, 1]) n.said['x' + x.kind + (Math.round(x.id / 12) + e)] = 1; speak(b ? 'اطلع الكوبري' : 'ادخل النفق', true); }
   }
   // تنبيه بعيد ثم قريب ثم عند المنعطف، حسب السرعة
-  const v = Math.max(g.v || 0, 6), id = s.at, was = n.said[id] || 0, lv = d < Math.max(35, v * 4) ? 3 : d < Math.max(200, v * 15) ? 2 : d < v * 45 && d > 600 ? 1 : 0;
+  const sp = Math.max(v, 6), id = s.at, was = n.said[id] || 0, lv = d < Math.max(35, sp * 4) ? 3 : d < Math.max(200, sp * 15) ? 2 : d < sp * 45 && d > 600 ? 1 : 0;
   if (lv > was) { n.said[id] = lv; speak(lv === 3 ? say(s) : `بعد ${spoken(d)}، ${say(s)}`); }
 }
 async function reroute(g) {
-  const n = nav; if (n.sim || n.busy || Date.now() - (n.last || 0) < 8000) return; n.busy = true; n.last = Date.now();
+  const n = nav; if (n.sim || n.busy || Date.now() - (n.last || 0) < Math.min(40000, 8000 * 1.6 ** (n.tries || 0))) return; n.tries = (n.tries || 0) + 1; n.busy = true; n.last = Date.now();
   $('td').textContent = 'إعادة حساب الطريق'; $('tt').textContent = ''; lanes([]);
-  try { const r = await fetchRoutes(g.p, dest.p, (g.v || 0) > 3 ? g.h : null); if (nav !== n) return; routes = r; pick = 0; n.r = r[0]; n.s = 0; n.pos = null; n.prof = new Map(); n.profAt = null; n.off = 0; n.said = {}; drawRoutes(); speak('تم تعديل الطريق'); navFix(me); }
+  try { const mv = n.v > 3 && g.h != null, go = mv ? n.v * 2 : 0; // نبدأ الطريق الجديد من مكانك بعد ثانيتين، وقت الحساب
+    const r = await fetchRoutes([g.p[0] + Math.sin(g.h * R) * go / (M * Math.cos(g.p[1] * R)), g.p[1] + Math.cos(g.h * R) * go / M].map((x, i) => mv ? x : g.p[i]), dest.p, mv ? g.h : null); if (nav !== n) return; routes = r; pick = 0; n.r = r[0]; n.s = 0; n.pos = null; n.prof = new Map(); n.profAt = null; n.off = 0; n.said = {}; drawRoutes(); n.rev = 0; speak('تم تعديل الطريق'); if (snap(n.r, me.p, 0, n.v > 4 ? me.h : null).d < 45) navFix({ ...me, age: Math.min(3, (Date.now() - me.at) / 1000 + (me.age || 0)) }); }
   catch { if (nav === n) toast('تعذّر تعديل الطريق. سنحاول مرة ثانية.'); } finally { n.busy = false; }
 }
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') locate().then(g => { if (!dest) map.jumpTo({ center: g.p, zoom: 15 }); }).catch(() => {}); }).catch(() => {});
+// إذا أغلق آيفون الصفحة أو أعاد تحميلها أثناء السواقة، نكمل نفس المشوار تلقائياً
+const trip = store.get('trip', null);
+if (trip?.dest && Date.now() - trip.at < 15 * 60000) {
+  choose(trip.dest, 'trip'); toast('نكمل طريقك إلى ' + trip.dest.name);
+  plan().then(() => { if (routes.length && !nav) begin(false); });
+}
 }
